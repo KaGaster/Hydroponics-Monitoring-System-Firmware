@@ -21,3 +21,4 @@
 #define STATUS_LED_PIN ((int8_t)9)
 
 bool statusLedInit(void);  // pin LOW (off) + start the low-priority task
+void* statusLedTaskHandle(void);  // for the Supervisor's stack check; NULL before init

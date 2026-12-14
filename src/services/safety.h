@@ -2,9 +2,10 @@
 // Work package WP7 (Stage 4). Architecture §11, §12; decisions in
 // domain/safety_core (host-tested). This file only waits, copies and writes.
 //
-// Task: core 1, priority 6 (cfgTaskSpec(TASK_ID_SAFETY); core 1 since the D14
-// radio-load test, away from the Wi-Fi/BLE/TCP-IP tasks on core 0). Wakes on an alarm
-// event or every CFG_SAFETY_HEALTH_CHECK_MS. Never waits on network I/O,
+// Task: core, priority, stack and health-check period in TASK_TABLE
+// (app_config.h); core 1 since the D14 radio-load test, away from the
+// Wi-Fi/BLE/TCP-IP tasks on core 0. Wakes on an alarm event or every
+// CFG_SAFETY_HEALTH_CHECK_MS (= the table's wake_ms). Never waits on network I/O,
 // NVS or a mutex. Grow-lamp auto control follows POLICY_LAMP_AUTO_ENABLED.
 #pragma once
 #include <freertos/FreeRTOS.h>

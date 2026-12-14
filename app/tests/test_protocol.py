@@ -65,6 +65,20 @@ def test_parse_state_defaults_and_rule_lists():
     assert state["safety"]["latched"] == [0] and state["safety"]["relay"] is True
     assert state["enabled"] == ["ph"]
     assert parse_state({"v": 2, "type": "state"})["wifi"]["state"] == "unconfigured"
+    assert parse_state({"v": 2, "type": "state"})["mqtt"]["state"] == "off"
+
+
+def test_parse_state_mqtt_and_validators():
+    from Protocol import mqtt_device_valid, mqtt_host_valid, mqtt_prefix_valid
+    state = parse_state({"v": 2, "type": "state", "mqtt": {"state": "connected", "host": "broker.lan", "port": 1883,
+                                                           "topic": "incoming/data/hydro-a1b2c3", "sent": 7}})
+    assert state["mqtt"] == {"state": "connected", "host": "broker.lan", "port": 1883,
+                             "topic": "incoming/data/hydro-a1b2c3", "sent": 7}
+    assert parse_state({"v": 2, "type": "state", "mqtt": {"state": "bogus"}})["mqtt"]["state"] == "off"
+    assert all(mqtt_host_valid(h) for h in ("192.168.1.10", "broker.lan", "a"))
+    assert not any(mqtt_host_valid(h) for h in ("", "mqtt://b", "b:1883", "a..b", ".a", "a.", "my broker"))
+    assert mqtt_prefix_valid("incoming/data") and not mqtt_prefix_valid("a/#") and not mqtt_prefix_valid("a//b")
+    assert mqtt_device_valid("") and mqtt_device_valid("bench_1") and not mqtt_device_valid("a/b")
 
 
 def test_parse_event():

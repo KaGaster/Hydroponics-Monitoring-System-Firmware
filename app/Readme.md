@@ -3,9 +3,10 @@
 Desktop app for the ESP32 hydroponics controller, native on **Windows (.exe) and Linux**. It talks
 [contract v2](FirmwareContract.md) to the production firmware in this repository ([`../README.md`](../README.md), WP8 + WP9) over
 **Bluetooth LE only**: data and settings go over an open Bluetooth link (no passkey, no pairing). The controller's own Wi-Fi is
-only a setting on the Wi-Fi page (for future server publishing); the app never connects over Wi-Fi.
+set on the Wi-Fi page and used only by the controller to publish its metrics to an MQTT server (firmware
+0.12.0+); the app never connects over Wi-Fi.
 
-There is no server. The app keeps its own history and exports it. Run with `--demo` to use a built-in
+The app does not need that server: it keeps its own history and exports it. Run with `--demo` to use a built-in
 simulator; no hardware is needed.
 
 ## Pages
@@ -25,6 +26,10 @@ simulator; no hardware is needed.
   link loss, and Disconnect.
 - **Wi-Fi**: the controller's network status and sending SSID and password over Bluetooth. In low-power
   mode the controller switches Wi-Fi off until external power returns.
+  **Server (MQTT)** card: the broker the controller publishes to (IP or host name, port, optional topic
+  prefix and device name; `set_mqtt` / `forget_mqtt`). Publish only: one message per metric every 10 s on
+  `<prefix>/<device>/<metric>`; the server cannot send orders back. The card shows the connection
+  state and how many messages were sent. See "MQTT publishing" in [FirmwareContract.md](FirmwareContract.md).
 - **Metrics**: the history recorded on this computer.
   - Filters: controller, time range (1 h, 24 h, 7 days, all, custom) and metrics.
   - A summary table (latest, min, max, mean, sample count, % usable) and a trend chart.

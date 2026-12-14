@@ -64,8 +64,10 @@ size_t bleGattChunkSize(void);
 bool bleGattNotify(BleChannel channel, const uint8_t* data, size_t len);
 
 // Value returned by a read of the State characteristic (one whole frame,
-// header included; long reads are supported up to BLE_GATT_STATE_MAX).
-#define BLE_GATT_STATE_MAX 1024
+// header included; long reads are supported up to BLE_GATT_STATE_MAX). 512 is
+// the ATT limit for any attribute value: NimBLE refuses a longer one, so the
+// transport stores a compact State when the full one does not fit.
+#define BLE_GATT_STATE_MAX 512
 bool bleGattSetStateValue(const uint8_t* frame, size_t len);
 
 // Drops the current client. Used when a notification frame was cut after

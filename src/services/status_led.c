@@ -25,7 +25,7 @@ static const uint16_t kShownTasks = LED_BIT(TASK_ID_SAFETY) | LED_BIT(TASK_ID_PO
                                     LED_BIT(TASK_ID_CONFIGURATION) | LED_BIT(TASK_ID_SUPERVISOR);
 
 static StaticTask_t s_tcb;
-static StackType_t s_stack[2 * 1024];  // bytes on ESP-IDF; the loop uses a few dozen
+static StackType_t s_stack[TASK_STACK_STATUS_LED];
 static TaskHandle_t s_task = NULL;
 static MonoMs s_seen[TASK_ID_COUNT];   // stamp of each task at the previous look
 
@@ -60,14 +60,17 @@ static void ledTask(void* arg) {
   }
 }
 
+void* statusLedTaskHandle(void) { return s_task; }
+
 bool statusLedInit(void) {
   if (s_task != NULL) return true;
   digitalWrite(STATUS_LED_PIN, LOW);  // level first, then output: no glitch on
   pinMode(STATUS_LED_PIN, OUTPUT);
   digitalWrite(STATUS_LED_PIN, LOW);
-  // Not a TaskId: it is not supervised and not on the task watchdog. Lowest
-  // application priority on core 0, away from Safety and acquisition (core 1).
-  s_task = xTaskCreateStaticPinnedToCore(ledTask, "StatusLed", sizeof(s_stack), NULL, 1, s_stack, &s_tcb, 0);
+  // Not supervised and not on the task watchdog (stall_ms 0 in TASK_TABLE).
+  const TaskSpec* spec = cfgTaskSpec(TASK_ID_STATUS_LED);
+  s_task = xTaskCreateStaticPinnedToCore(ledTask, spec->name, sizeof(s_stack), NULL, spec->priority, s_stack, &s_tcb,
+                                         spec->core);
   if (s_task == NULL) return false;
   logPrintf(LOG_LEVEL_INFO, "led: status LED on GPIO%d, one flash per working task per round", (int)STATUS_LED_PIN);
   return true;

@@ -5,6 +5,7 @@
 //   cfg_a / cfg_b  ConfigBlob A/B slots; boot loads the newest valid one
 //                  (schema 1 slots are migrated: the sensor mask survives)
 //   wifi           ConfigWifi (credentials; never logged, never sent back)
+//   mqtt           ConfigMqtt (broker host / port / topic; set_mqtt)
 //   sgp_base       SGP30 baseline (co2eq, tvoc), written at most hourly
 //   rst_hist       last 8 reset reasons, written once ~30 s after boot
 //
@@ -41,6 +42,8 @@ enum {
   CONFIG_REQ_FORGET_WIFI,
   CONFIG_REQ_SET_CALIBRATION,
   CONFIG_REQ_RESET_CALIBRATION,
+  CONFIG_REQ_SET_MQTT,
+  CONFIG_REQ_FORGET_MQTT,
 };
 
 typedef struct ConfigResult {
@@ -65,12 +68,27 @@ typedef struct ConfigRequest {
   char ssid[PROTOCOL_SSID_MAX + 1];
   char password[PROTOCOL_PASSWORD_MAX + 1];
   int32_t calX1, calY1, calX2, calY2;  // SET_CALIBRATION, scaled as in protocol_codec.h
+  char mqttHost[PROTOCOL_MQTT_HOST_MAX + 1];      // SET_MQTT, validated by protocol_codec
+  uint16_t mqttPort;
+  char mqttPrefix[PROTOCOL_MQTT_PREFIX_MAX + 1];
+  char mqttDevice[PROTOCOL_MQTT_DEVICE_MAX + 1];
 } ConfigRequest;
 
 typedef struct ConfigWifi {
   char ssid[PROTOCOL_SSID_MAX + 1];
   char password[PROTOCOL_PASSWORD_MAX + 1];
 } ConfigWifi;
+
+// Publish-only MQTT broker. host "" = no broker (MQTT stays off). device ""
+// = the Wi-Fi task derives "hydro-" + the MAC tail.
+typedef struct ConfigMqtt {
+  uint8_t version;  // CONFIG_MQTT_VERSION
+  char host[PROTOCOL_MQTT_HOST_MAX + 1];
+  uint16_t port;
+  char prefix[PROTOCOL_MQTT_PREFIX_MAX + 1];
+  char device[PROTOCOL_MQTT_DEVICE_MAX + 1];
+} ConfigMqtt;
+#define CONFIG_MQTT_VERSION 1
 
 bool configurationInit(void);
 
@@ -94,6 +112,9 @@ void configurationAckApplied(uint16_t revision);
 // Wi-Fi credentials for the Wi-Fi owner (Stage 8.4). changeCount increases on
 // every set/forget, so the reader knows when to reconnect.
 bool configurationGetWifi(ConfigWifi* out, uint32_t* changeCount);
+
+// Broker for the WifiMqtt task, same change-count scheme. false = none set.
+bool configurationGetMqtt(ConfigMqtt* out, uint32_t* changeCount);
 
 // For Supervisor. NULL before init.
 void* configurationTaskHandle(void);

@@ -122,7 +122,7 @@ ArduinoJson is not used by project code (JSON is built with `snprintf` in
 firmware/
   platformio.ini            pinned build + test_<sensor> envs + native
   include/board_profile.h   pins, rails, dividers; unresolved = unassigned  [FROZEN]
-  include/app_config.h      periods, budgets, queue sizes, task table        [FROZEN]
+  include/app_config.h      periods, budgets, queues, TASK_TABLE (RTOS schedule) [FROZEN]
   src/main.c                bootstrap only; loop() blocks forever
   src/domain/               pure C: Reading model, alarms, calibration       [types.h, reading.h FROZEN]
   src/drivers/              sensor_driver.h contract + one pair per sensor   [sensor_driver.h FROZEN]
@@ -165,6 +165,19 @@ existing unit value is unchanged and `Reading` / `Snapshot` keep their sizes
 (56 / 584 B, checked at compile time). Reason: the light sensor can now be
 calibrated on the device against a lux meter (Calibration page) and then
 publishes lux.
+
+**Frozen-header change (14 Dec 2026, project owner's decision; team lead to be
+told): `app_config.h` task table rewritten as one `TASK_TABLE` (the RTOS
+schedule).** Each row holds a task's core, priority, stack, wake period and
+Supervisor stall deadline; the TaskId enum, the `TASK_STACK_*` /
+`TASK_WAKE_MS_*` / `TASK_STALL_MS_*` constants and `cfgTaskSpec()` are generated
+from it, and `_Static_assert`s reject a bad row at build time. Values of the
+existing tasks are unchanged and the `TASK_ID_*` names and order are kept. New
+rows: `StatusLed` (it had its own hard-coded settings). New settings for the
+esp-mqtt client task: priority 2 (it cannot be pinned in this Arduino build, so
+it must stay below AcqNormal), 6 KiB stack. Reason: the schedule is going to be
+reworked, and it was spread over nine source files, `supervisor.h` and
+duplicated stack sizes. **To change the schedule, edit only `TASK_TABLE`.**
 
 **Contract note (25 Oct 2026, audit D6):** every driver sets
 `Reading.lastGoodMs` for each *usable* result, `HEALTH_OK` or
@@ -402,6 +415,54 @@ Build record (25 Oct 2026):
 
 So NimBLE adds about 27.5 KB of static RAM and 252 KB of flash.
 
+## MQTT publishing over Wi-Fi (0.12.0, 14 Dec 2026)
+
+Publish only: the controller sends its metrics to the MQTT broker set from the
+app (Wi-Fi tab, "Server (MQTT)" card, BLE `set_mqtt`, stored in NVS) and never
+subscribes, so the server cannot send orders back. Topics keep the handover's
+EdgeX layout: `<prefix>/<device>/<metric>` → `{"<metric>":value}`, every 10 s,
+only for enabled, fresh, OK/UNCALIBRATED metrics; retained
+`<prefix>/<device>/status` = `online` / `offline` (Last Will). Contract:
+`app/FirmwareContract.md`, "MQTT publishing". Code: `src/transports/wifi_mqtt.c`
+(esp-mqtt client), `domain/protocol_codec.c` (topic, payload, `set_mqtt` parser,
+host-tested).
+
+**Bench result (14 Dec 2026, ESP32-S3 dev board on COM3, flashed 0.12.0):**
+Wi-Fi and server set from the rebuilt Windows app. The board joined "LIJO-SMU"
+(192.168.10.16, RSSI -47 dBm), connected to an `amqtt` broker on the PC
+(192.168.10.13:1883) in 1.2 s as `hydro-b5df5c`, and the broker received
+`incoming/data/hydro-b5df5c/status online` (retained) and
+`incoming/data/hydro-b5df5c/light_level {"light_level":0}` every 10 s. That was
+the only metric sent, as expected: the other sensors were not usable on the
+bench (STARTING / UNPOWERED / TIMEOUT / DEPENDENCY_INVALID), so they were
+skipped. Health OK, no supervisor warnings; heap minimum 128.6 KB with the
+client running (from 143.9 KB), WifiMqtt stack free 3760 B.
+
+**Second bench run (same day): bad host name, forget, broker change, reboot.**
+- Broker changed while connected (to `nonexistent.invalid`): `mqtt: stopped`,
+  and the old broker received `status offline` (retained) before the switch.
+- `nonexistent.invalid`: DNS fails at once (`getaddrinfo() returns 202`),
+  `mqtt: broker unreachable, retry every 5000 ms` is logged once per outage,
+  State says `failed` (app: "Server unreachable"), retried every 5 s.
+- `forget_mqtt` and a new `set_mqtt` while the client was failing: applied at
+  once. No task-watchdog reset, no Supervisor "no progress" warning, health OK
+  throughout (the stop path leaves the task watchdog while esp-mqtt shuts down,
+  see `mqttStopClient()`).
+- After reflashing, the stored broker came back from NVS (`mqtt failed`, errors
+  counting): the setting survives a reboot.
+- **Bug found and fixed in this run:** with the `mqtt` object, State grew to
+  ~535 B. A BLE attribute value is capped at 512 B, so NimBLE refused the
+  readable State value (`NimBLEAttValue: val > max, len=537, max=512`, 214
+  times) and the read the app makes on connect would have returned a stale or
+  empty value. Live State notifications were unaffected (they are chunked).
+  Fix: `BLE_GATT_STATE_MAX` is now 512, and `publishState()` stores a compact
+  State (no MQTT host / port / topic) for the read when the full one is
+  longer. Reflashed: the app reconnected after the reboot, 0 size errors.
+
+**Not yet tested on hardware:** Wi-Fi loss and return while publishing, a
+low-power (WP9) stop with MQTT running, and real sensors (only the light
+channel was usable on this bench).
+
 ## Wi-Fi station and LAN link (WP8 Stage 8.4)
 
 > **28 Oct 2026: the LAN link below was removed.** The app connects over
@@ -411,7 +472,7 @@ So NimBLE adds about 27.5 KB of static RAM and 252 KB of flash.
 > the acknowledgement PowerCoordinator waits for. A left-over `lan_tok` NVS key
 > is erased once at boot. The text below is the 8.4 record.
 
-The task is "WifiMqtt" (core 0, priority 2, 6 KB stack) in `src/transports/wifi_mqtt.c`, over the C shim `wifi_lan.cpp` (Arduino `WiFi` + `ESPmDNS`). It is in every production image (`FW_ENABLE_WIFI`, set together with `FW_ENABLE_BLE` in `[production]`). It never waits for an access point, and a Wi-Fi failure never touches sensing or Safety. There is no MQTT and no server yet; the task name is kept from the architecture's task table.
+The task is "WifiMqtt" (core 0, priority 2, 6 KB stack) in `src/transports/wifi_mqtt.c`, over the C shim `wifi_lan.cpp` (Arduino `WiFi` + `ESPmDNS`). It is in every production image (`FW_ENABLE_WIFI`, set together with `FW_ENABLE_BLE` in `[production]`). It never waits for an access point, and a Wi-Fi failure never touches sensing or Safety. MQTT publishing was added in 0.12.0 (see "MQTT publishing over Wi-Fi" above).
 
 **Station.**
 - Credentials come from Configuration (`set_wifi` from the app's Wi-Fi page, over Bluetooth). A change or `forget_wifi` restarts the station at once.

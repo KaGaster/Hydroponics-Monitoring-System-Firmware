@@ -1,7 +1,7 @@
 // WifiMqtt: sole Wi-Fi owner (station), never restarts sensing. Work package
 // WP8 (Stage 8.4). Architecture §17; FirmwareContract.md v2.
 //
-// Task "WifiMqtt" (cfgTaskSpec: core 0, priority 2, 6 KB):
+// Task "WifiMqtt" (core, priority, stack, wake: TASK_TABLE in app_config.h):
 //   station   credentials from Configuration; connect, and on failure retry
 //             with exponential backoff 1, 2, 4 ... 60 s +/- 20 % jitter
 //             (domain/backoff). A credential change or forget restarts it at
@@ -12,9 +12,19 @@
 //             WIFI_OFF (low power); wifiMqttRadioOff() is the acknowledgement
 //             PowerCoordinator waits for. RequestStart() turns it back on and
 //             rejoins.
+//   MQTT      publish only (esp-mqtt client, its own internal task). Broker
+//             host / port / topic come from Configuration (set_mqtt over BLE,
+//             stored in NVS, never compiled in). Started once the station has
+//             an address and kept across Wi-Fi drops (esp-mqtt reconnects);
+//             stopped on a broker change, forget_mqtt and a WP9 stop (before
+//             the radio goes off). Every
+//             CFG_MQTT_PUBLISH_PERIOD_MS each usable metric is queued as
+//             <prefix>/<device>/<metric> {"<metric>":value}, QoS 0, the
+//             handover's EdgeX device-mqtt layout. Retained <prefix>/<device>/
+//             status: "online", and "offline" as the Last Will. The client
+//             never subscribes: the server cannot send orders.
 // The app talks to the controller over Bluetooth only: the read-only LAN link
-// (TCP 47800 + mDNS) was removed after Stage 8.4. MQTT (server publishing) is
-// not in scope yet; the name is kept from the architecture's task table.
+// (TCP 47800 + mDNS) was removed after Stage 8.4.
 //
 // Built only with -D FW_ENABLE_WIFI (production envs). Without it the task
 // does not exist and the status is always "unconfigured".
@@ -42,10 +52,28 @@ bool wifiMqttRadioOff(void);      // true once a stop request has the radio in W
 void wifiMqttGetStatus(WifiStatus* out);  // zero wait, any task
 const char* wifiStateName(WifiState s);   // contract spelling
 
+typedef uint8_t MqttState;
+enum { MQTT_STATE_OFF = 0, MQTT_STATE_WAITING_WIFI, MQTT_STATE_CONNECTING, MQTT_STATE_CONNECTED, MQTT_STATE_FAILED };
+
+#define MQTT_TOPIC_BASE_MAX (PROTOCOL_MQTT_PREFIX_MAX + 1 + PROTOCOL_MQTT_DEVICE_MAX)
+
+typedef struct MqttStatus {
+  MqttState state;
+  char host[PROTOCOL_MQTT_HOST_MAX + 1];  // "" = no broker set
+  uint16_t port;
+  char topic[MQTT_TOPIC_BASE_MAX + 1];    // "<prefix>/<device>"
+  uint32_t sent;                          // metric messages queued while connected, since boot
+} MqttStatus;
+
+void wifiMqttGetMqttStatus(MqttStatus* out);  // zero wait, any task
+const char* mqttStateName(MqttState s);       // contract spelling
+
 typedef struct WifiMqttStats {
   uint32_t connects;          // station connections established
   uint32_t connectFailures;   // attempts that timed out or were refused
   uint32_t lastBackoffMs;
+  uint32_t mqttConnects;      // broker sessions established
+  uint32_t mqttErrors;        // esp-mqtt error events (refused, unreachable, DNS)
 } WifiMqttStats;
 
 void wifiMqttGetStats(WifiMqttStats* out);

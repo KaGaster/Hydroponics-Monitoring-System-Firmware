@@ -15,7 +15,7 @@ import time
 
 from Catalog import BY_SENSOR, SENSORS
 from Links import Link, Target
-from Protocol import CALIBRATABLE, VERSION
+from Protocol import CALIBRATABLE, VERSION, mqtt_device_valid, mqtt_host_valid, mqtt_prefix_valid
 
 DEMO_NODE = "Hydro-ESP1 (demo)"
 DEMO_ADDRESS = "DE:MO:00:00:00:01"
@@ -49,6 +49,8 @@ class DemoController:
         self.wifi_ssid = ""
         self.wifi_state = "unconfigured"
         self.wifi_outage = False
+        self.mqtt: dict | None = None  # {"host","port","prefix","device"} once set_mqtt arrived
+        self.mqtt_sent = 0
         self.ble_in_range = True
         self.external_power = True
         self.mode = "normal"
@@ -170,7 +172,7 @@ class DemoController:
         return {
             "v": VERSION, "type": "state", "node": DEMO_NODE, "fw": "0.9.0-demo", "boot": self.boot,
             "uptime_ms": self.now_ms(), "link": "ble", "mode": self.mode, "power_epoch": self.power_epoch,
-            "cfg_rev": self.cfg_rev, "wifi": wifi,
+            "cfg_rev": self.cfg_rev, "wifi": wifi, "mqtt": self._mqtt_state(wifi["state"] == "connected"),
             "safety": {"relay": lamp_on, "lamp_reason": "interlock" if interlock else "no 5 V" if rail_down else
                        ("level" if "light" in self.enabled else "stale"),
                        "interlock": interlock, "latched": sorted(self.latched), "active": sorted(self.active),
@@ -237,6 +239,17 @@ class DemoController:
             self.wifi_ssid = ssid
             self.wifi_state = "connecting"
             asyncio.get_running_loop().call_later(3, self._wifi_up)
+            return {"stored": True}
+        if operation == "set_mqtt":
+            host, port = data.get("host", ""), data.get("port", 1883)
+            prefix, device = data.get("prefix", "incoming/data"), data.get("device", "")
+            if not mqtt_host_valid(host) or not isinstance(port, int) or not 1 <= port <= 65535 \
+                    or not mqtt_prefix_valid(prefix) or not mqtt_device_valid(device):
+                raise RuntimeError("bad_field")
+            self.mqtt = {"host": host, "port": port, "prefix": prefix, "device": device or "hydro-d3m0a1"}
+            return {"stored": True}
+        if operation == "forget_mqtt":
+            self.mqtt = None
             return {"stored": True}
         if operation == "forget_wifi":
             self.wifi_ssid, self.wifi_state = "", "unconfigured"
@@ -312,6 +325,15 @@ class DemoController:
         await asyncio.sleep(0.6)  # stored, then applied at the next frame boundary
         self._broadcast(self.state())
         return {"applied": True, "cfg_rev": self.cfg_rev}
+
+    def _mqtt_state(self, wifi_up: bool) -> dict:
+        if self.mqtt is None:
+            return {"state": "off", "sent": self.mqtt_sent}
+        state = "connected" if wifi_up and self.mode == "normal" else "waiting_wifi"
+        if state == "connected":
+            self.mqtt_sent += 1
+        return {"state": state, "host": self.mqtt["host"], "port": self.mqtt["port"],
+                "topic": f"{self.mqtt['prefix']}/{self.mqtt['device']}", "sent": self.mqtt_sent}
 
     def _wifi_up(self) -> None:
         if self.wifi_ssid and self.mode == "normal":

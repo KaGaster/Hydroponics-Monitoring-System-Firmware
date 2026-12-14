@@ -7,6 +7,7 @@ local store sees it.
 
 import json
 import math
+import re
 import struct
 import uuid
 
@@ -23,7 +24,28 @@ MAX_MESSAGE = 4096
 COMMANDS = {
     "get_sensors", "set_sensor_enabled", "reset_latch", "set_wifi", "forget_wifi",
     "get_calibration", "cal_capture", "set_calibration", "reset_calibration", "get_diagnostics",
+    "set_mqtt", "forget_mqtt",
 }
+MQTT_STATES = ("off", "waiting_wifi", "connecting", "connected", "failed")
+MQTT_DEFAULT_PORT = 1883
+MQTT_DEFAULT_PREFIX = "incoming/data"
+_HOST_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]|\.(?!\.))*")
+_LEVEL_RE = re.compile(r"[A-Za-z0-9_.-]+")
+
+
+def mqtt_host_valid(host: str) -> bool:
+    """Same rule as the firmware: a DNS name or IPv4 address, no scheme, port or path."""
+    return 0 < len(host) <= 63 and bool(_HOST_RE.fullmatch(host)) and host[-1] not in ".-"
+
+
+def mqtt_prefix_valid(prefix: str) -> bool:
+    """Topic levels of [A-Za-z0-9_.-] joined by '/', no wildcards, no empty level."""
+    return 0 < len(prefix) <= 48 and all(_LEVEL_RE.fullmatch(level) for level in prefix.split("/"))
+
+
+def mqtt_device_valid(device: str) -> bool:
+    """One topic level; empty means the controller derives hydro-<MAC tail>."""
+    return device == "" or (len(device) <= 32 and bool(_LEVEL_RE.fullmatch(device)))
 # Sensors calibrated on the device (Calibration page). Values on the wire are
 # scaled integers: x = raw input x x_scale, y = reference x y_scale.
 CALIBRATABLE = {
@@ -125,6 +147,7 @@ def parse_state(message: dict) -> dict:
     if message.get("type") != "state":
         raise ValueError("Not a state frame")
     wifi = message.get("wifi") if isinstance(message.get("wifi"), dict) else {}
+    mqtt = message.get("mqtt") if isinstance(message.get("mqtt"), dict) else {}
     safety = message.get("safety") if isinstance(message.get("safety"), dict) else {}
     enabled = message.get("enabled") if isinstance(message.get("enabled"), list) else []
 
@@ -146,6 +169,13 @@ def parse_state(message: dict) -> dict:
             "ssid": _text(wifi.get("ssid"), 32),
             "ip": _text(wifi.get("ip"), 45),
             "rssi": _int(wifi.get("rssi"), -128, 0),
+        },
+        "mqtt": {
+            "state": mqtt.get("state") if mqtt.get("state") in MQTT_STATES else "off",
+            "host": _text(mqtt.get("host"), 63),
+            "port": _int(mqtt.get("port"), 1, 65535),
+            "topic": _text(mqtt.get("topic"), 96),
+            "sent": _int(mqtt.get("sent"), 0, 2**32 - 1) or 0,
         },
         "safety": {
             "relay": safety.get("relay") is True,

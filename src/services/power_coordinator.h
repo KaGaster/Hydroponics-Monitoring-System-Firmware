@@ -1,7 +1,7 @@
 // PowerCoordinator: power-mode state machine and acquisition lease owner.
 // Work package WP9 (Stage 6). Architecture §13, §14, §15.
 //
-// Task "PowerCoord" (cfgTaskSpec: core 0, priority 5, 4 KiB). The decisions
+// Task "PowerCoord" (core, priority, stack, wake: TASK_TABLE in app_config.h). The decisions
 // live in domain/power_mode (host-tested); this service only feeds it and
 // carries out its actions:
 //   sense    GPIO8 (external 5 V through 220 / 2 x 220 Ohm, measured 25 Oct

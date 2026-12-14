@@ -313,6 +313,17 @@ class Session:
     async def forget_wifi(self) -> None:
         await self.command("forget_wifi", {})
 
+    async def set_mqtt(self, host: str, port: int, prefix: str = "", device: str = "") -> None:
+        data = {"host": host, "port": port}
+        if prefix:
+            data["prefix"] = prefix
+        if device:
+            data["device"] = device
+        await self.command("set_mqtt", data)
+
+    async def forget_mqtt(self) -> None:
+        await self.command("forget_mqtt", {})
+
     # ------------------------------------------------------------ calibration
 
     async def refresh_calibration(self) -> None:

@@ -57,6 +57,20 @@ def test_wifi_setting_does_not_open_a_link(tmp_path):
     asyncio.run(scenario())
 
 
+def test_mqtt_server_setting(tmp_path):
+    async def scenario():
+        s = await connected_session(tmp_path)
+        await s.set_wifi("Greenhouse", "longpassword")
+        await s.set_mqtt("192.168.1.10", 1883)
+        await wait_for(lambda: s.state["mqtt"]["state"] == "connected")
+        assert s.state["mqtt"]["topic"].startswith("incoming/data/")
+        await s.forget_mqtt()
+        await wait_for(lambda: s.state["mqtt"]["state"] == "off")
+        assert s.active_link == "ble"
+        await s.close()
+    asyncio.run(scenario())
+
+
 def test_ble_lost_then_reconnects(tmp_path):
     async def scenario():
         s = await connected_session(tmp_path)

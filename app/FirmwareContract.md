@@ -1,8 +1,8 @@
 # ESP32 contract, version 2
 
-The [production firmware](../Firmware/README.md) implements contract v2. The integrated firmware identifies itself as `0.11.0`. Keep the schema in sync across `Firmware/src/domain/protocol_codec.*`, `Protocol.py`, `Catalog.py` and `DemoController.py`.
+The [production firmware](../Firmware/README.md) implements contract v2. The integrated firmware identifies itself as `0.12.0`. Keep the schema in sync across `Firmware/src/domain/protocol_codec.*`, `Protocol.py`, `Catalog.py` and `DemoController.py`.
 
-**Bluetooth LE is the only link** between the app and the controller: it carries State, Telemetry, events and commands. The controller's Wi-Fi is a setting (`set_wifi` / `forget_wifi`) kept for future server publishing; the app never connects over it. The read-only LAN link of Stage 8.4 (TCP 47800, mDNS, `hello` token, `get_lan_token`, `rotate_lan_token`) was removed: those operations now get `unknown_op`.
+**Bluetooth LE is the only link** between the app and the controller: it carries State, Telemetry, events and commands. The controller's Wi-Fi is a setting (`set_wifi` / `forget_wifi`) that the controller uses only to publish its metrics to an MQTT server (`set_mqtt` / `forget_mqtt`, see MQTT publishing); the app never connects over it. The read-only LAN link of Stage 8.4 (TCP 47800, mDNS, `hello` token, `get_lan_token`, `rotate_lan_token`) was removed: those operations now get `unknown_op`.
 
 ## Framing
 
@@ -55,6 +55,7 @@ The Auth gate characteristic (…0f05, `HYDRO_SECURE_V1`) of firmware 0.10 and e
 {"v":2,"type":"state","node":"Hydro-ESP1","fw":"0.9.0","boot":2864150233,"uptime_ms":734120,
  "link":"ble","mode":"normal","power_epoch":3,"cfg_rev":3,
  "wifi":{"state":"connected","ssid":"Greenhouse","ip":"192.168.1.42","rssi":-61},
+ "mqtt":{"state":"connected","host":"192.168.1.10","port":1883,"topic":"incoming/data/hydro-a1b2c3","sent":420},
  "safety":{"relay":true,"lamp_reason":"level","interlock":false,"latched":[],"active":[],"stale":[]},
  "sgp30_baseline":"learning",
  "enabled":["bme280","ds18b20","light","hcsr04","ph","tds","sgp30"]}
@@ -67,6 +68,7 @@ The Auth gate characteristic (…0f05, `HYDRO_SECURE_V1`) of firmware 0.10 and e
 | `mode` | Lowercase `powerModeName()` from the WP9 power coordinator: `normal` (external 5 V present), `transition_to_low`, `low_power` (external 5 V lost: Wi-Fi off, pH / TDS / HC-SR04 `UNPOWERED`, relay off; BLE and the 3.3 V sensors keep running), `transition_to_normal`, `degraded` (a transition step was not acknowledged in time; the controller keeps waiting and never runs two acquisition owners) or `unknown` (before the coordinator's first decision). With the firmware kill switch `POLICY_POWER_TRANSITIONS_ENABLED 0` it only reports `normal` / `low_power` from the sense pin. There is no battery field: nothing measures the battery. |
 | `power_epoch` | The 5 V rail epoch: it changes on every external-power edge. |
 | `wifi.state` | `unconfigured`, `connecting`, `connected` or `failed`. Only `connected` includes `ip` and `rssi`. State carries the SSID when available. |
+| `mqtt.state` | `off` (no server set), `waiting_wifi`, `connecting`, `connected` or `failed` (the broker refused or could not be reached; retried every 5 s). `host`, `port` and `topic` (`<prefix>/<device>`) are present only when a server is set. `sent` counts metric messages queued while connected since boot. Since 0.12.0; older firmware has no `mqtt` object. A plain read of the State characteristic is capped at 512 bytes (ATT limit): when the full frame is longer, the read value leaves out `host`, `port` and `topic`; notifications always carry the full frame. |
 | `safety.*` | Mirrors `SafetyStatus`. `latched`, `active` and `stale` are lists of rule ids. `lamp_reason` is `lampReasonName()`: `no data`, `level`, `dwell`, `fault`, `stale`, `interlock`, `disabled`, `no 5 V` (low power: the relay coil has no supply) or `input missing` (an enabled relay-interlock rule has no fresh input: the relay is held OFF until it has). |
 | `sgp30_baseline` | `none`, `learning`, `restored` or `valid`. |
 | `enabled` | Sensor keys that are currently enabled (see Sensors). |
@@ -127,6 +129,8 @@ The `id` is at most 40 characters. Each command gets exactly one Result frame wi
 | `reset_latch` | `{"rule":n}` | `{"applied":true}` |
 | `set_wifi` | `{"ssid" (1–32 bytes),"password" (8–63 printable ASCII chars)}` | `{"stored":true}`. Watch `wifi.state` in State for the connection result. |
 | `forget_wifi` | `{}` | `{"stored":true}` |
+| `set_mqtt` | `{"host" (IPv4 or DNS name, 1–63 chars of `A–Z a–z 0–9 . -`, no scheme or port),"port" (1–65535, default 1883),"prefix" (optional, default `incoming/data`; topic levels of `A–Z a–z 0–9 _ . -` joined by `/`, no `+` `#`, max 48),"device" (optional, one level, max 32; absent or empty = `hydro-` + the last 3 MAC bytes)}` | `{"stored":true}`. Stored in NVS (key `mqtt`), applied at once. Watch `mqtt.state`. Since 0.12.0. |
+| `forget_mqtt` | `{}` | `{"stored":true}`. Publishing stops (a retained `offline` is sent first if connected). |
 | `get_calibration` | `{}` | `{"calibration":{"ph":{"overridden","rev","valid","slope","offset"},"tds":{…},"light":{…}}}` |
 | `cal_capture` | `{"sensor"}` | `{"sensor","x","age_ms"}`: the sensor's raw input now, scaled (below) |
 | `set_calibration` | `{"sensor","x1","y1"[,"x2","y2"]}` | `{"applied":true,"cfg_rev":n}` |
@@ -157,6 +161,16 @@ The `id` is at most 40 characters. Each command gets exactly one Result frame wi
 - `busy` means the command queue is full. The app may retry.
 - Error strings: `bad_request`, `unknown_op`, `bad_field`, `rule_latched` (a sensor cannot be disabled or calibrated while one of its rules is latched), `rule_active` (a latch cannot be reset, or its sensor calibrated, while its condition persists), `expired`, `timeout`, `storage`, `stale` and `bad_fit` (calibration, above).
 - Configuration changes never override a latched alarm or an active interlock.
+
+## MQTT publishing (Wi-Fi, publish only)
+
+Since 0.12.0 the controller publishes its metrics to the MQTT broker set with `set_mqtt`. Nothing is compiled in: with no server set, MQTT stays off. **The controller never subscribes**: the server receives metrics and cannot send orders (relays, settings) back, unlike the handover firmware's `Command/#`.
+
+- Layout, kept from the handover (EdgeX `device-mqtt`): one message per metric, topic `<prefix>/<device>/<metric>`, payload `{"<metric>":value}`, QoS 0, not retained. For example `incoming/data/hydro-a1b2c3/ph` → `{"ph":6.12}`. The metric names are the Telemetry keys (`air_temperature`, `air_humidity`, `air_pressure`, `water_temperature`, `light_level`, `water_distance`, `ph`, `tds`, `tvoc`, `co2eq`), in the Telemetry units.
+- A metric is published every 10 s only when its sensor is enabled, its health is `OK` or `UNCALIBRATED` and the sample is fresh: the same rule as a non-null Telemetry `value`. Anything else is skipped, never sent as `null`.
+- `<prefix>/<device>/status` is retained: `online` on connect, `offline` as the Last Will (and on a clean stop).
+- The MQTT client id is the device name, so two controllers never knock each other off the broker.
+- No TLS and no username/password in this version (as the handover broker). The client starts once Wi-Fi has an address, reconnects by itself after a Wi-Fi or broker drop, and stops on a server change, `forget_mqtt` or low power (WP9 stop, before the radio goes off).
 
 ## Events
 

@@ -1,7 +1,7 @@
 // BleTransport: the one application GATT sender (Architecture §17).
 // Work package WP8 (Stage 8.3). FirmwareContract.md v2.
 //
-// Task "BleTransport" (cfgTaskSpec: core 0, priority 2, 6 KB). It owns the
+// Task "BleTransport" (core, priority, stack, wake: TASK_TABLE in app_config.h). It owns the
 // GATT shim (ble_gatt.h), reassembles command frames, routes them (get_sensors
 // here, and get_calibration / cal_capture from zero-wait peeks;
 // set_sensor_enabled / set_wifi / forget_wifi / set_calibration /
