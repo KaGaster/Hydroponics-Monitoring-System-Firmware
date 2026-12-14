@@ -1,8 +1,8 @@
 """Wi-Fi: the controller's own network setting, sent over Bluetooth.
 
 The app never connects over Wi-Fi: this page only shows and sets the network
-the controller joins (for future server publishing). In low-power mode the
-controller switches its Wi-Fi off and rejoins when external power returns.
+the controller joins (for future server publishing). Automatic Wi-Fi shutdown
+and restart depend on the firmware's power-transition policy.
 """
 
 import flet as ft
@@ -41,8 +41,7 @@ class WifiPage:
             Theme.card([Theme.title("Controller network", 17), self.status]),
             Theme.card([
                 Theme.title("Set up Wi-Fi", 17),
-                Theme.caption("Sent once over the encrypted Bluetooth link. The password is not stored on this "
-                              "computer and the controller never sends it back."),
+                Theme.caption("The password is sent over unencrypted Bluetooth and stored only on the controller."),
                 self.ssid, self.password,
                 ft.Row([self.send, self.forget], spacing=10, wrap=True),
             ]),
@@ -66,8 +65,7 @@ class WifiPage:
             rssi = f" · signal {wifi['rssi']} dBm" if wifi.get("rssi") is not None else ""
             rows.append(Theme.caption(f"Address: {wifi['ip']}{rssi}"))
         if s.power_mode in ("low_power", "transition_to_low"):
-            rows.append(Theme.caption("Low-power mode: the controller has switched Wi-Fi off until external "
-                                      "power returns."))
+            rows.append(Theme.caption("In low power, automatic Wi-Fi shutdown depends on the firmware configuration."))
         if not s.state:
             rows = [Theme.caption("Connect to a controller to see its network status.")]
         self.status.controls = rows

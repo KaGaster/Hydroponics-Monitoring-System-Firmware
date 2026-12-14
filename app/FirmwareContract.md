@@ -1,6 +1,6 @@
 # ESP32 contract, version 2
 
-Version 2 is implemented by the production firmware (the repository root, one level up from `app/`, `PROTOCOL_FIRMWARE_VERSION` 0.10.0: WP8, WP9 and hardware diagnostics). It replaces [version 1](FirmwareContract-v1.md), which only the simulated [ESP demo](ESP-Demo/BuildGuide.md) implements. Firmware and app change together: any field change here must be mirrored in `src/domain/protocol_codec.*`, `Protocol.py`, `Catalog.py` and `DemoController.py`.
+The [production firmware](../Firmware/README.md) implements contract v2. The integrated firmware identifies itself as `0.11.0`. Keep the schema in sync across `Firmware/src/domain/protocol_codec.*`, `Protocol.py`, `Catalog.py` and `DemoController.py`.
 
 **Bluetooth LE is the only link** between the app and the controller: it carries State, Telemetry, events and commands. The controller's Wi-Fi is a setting (`set_wifi` / `forget_wifi`) kept for future server publishing; the app never connects over it. The read-only LAN link of Stage 8.4 (TCP 47800, mDNS, `hello` token, `get_lan_token`, `rotate_lan_token`) was removed: those operations now get `unknown_op`.
 
@@ -18,9 +18,9 @@ Each message is UTF-8 JSON preceded by a two-byte little-endian payload length.
 | --- | --- | --- |
 | Hydroponics service | 98a90f00-346e-4e65-9cbd-7687685bdc01 | Advertised |
 | State | 98a90f01-346e-4e65-9cbd-7687685bdc01 | Read and notify |
-| Telemetry | 98a90f02-346e-4e65-9cbd-7687685bdc01 | Notify |
+| Telemetry | 98a90f02-346e-4e65-9cbd-7687685bdc01 | Read and notify (the app uses notifications) |
 | Command | 98a90f03-346e-4e65-9cbd-7687685bdc01 | Write with response |
-| Result | 98a90f04-346e-4e65-9cbd-7687685bdc01 | Notify (results and events) |
+| Result | 98a90f04-346e-4e65-9cbd-7687685bdc01 | Read and notify (the app receives results and events via notifications) |
 
 The Auth gate characteristic (…0f05, `HYDRO_SECURE_V1`) of firmware 0.10 and earlier is gone.
 
@@ -66,7 +66,7 @@ The Auth gate characteristic (…0f05, `HYDRO_SECURE_V1`) of firmware 0.10 and e
 | `link` | Always `"ble"`. |
 | `mode` | Lowercase `powerModeName()` from the WP9 power coordinator: `normal` (external 5 V present), `transition_to_low`, `low_power` (external 5 V lost: Wi-Fi off, pH / TDS / HC-SR04 `UNPOWERED`, relay off; BLE and the 3.3 V sensors keep running), `transition_to_normal`, `degraded` (a transition step was not acknowledged in time; the controller keeps waiting and never runs two acquisition owners) or `unknown` (before the coordinator's first decision). With the firmware kill switch `POLICY_POWER_TRANSITIONS_ENABLED 0` it only reports `normal` / `low_power` from the sense pin. There is no battery field: nothing measures the battery. |
 | `power_epoch` | The 5 V rail epoch: it changes on every external-power edge. |
-| `wifi.state` | `unconfigured`, `connecting`, `connected` or `failed`. `ip` and `rssi` are present only when the state is `connected`. The password is never sent. |
+| `wifi.state` | `unconfigured`, `connecting`, `connected` or `failed`. Only `connected` includes `ip` and `rssi`. State carries the SSID when available. |
 | `safety.*` | Mirrors `SafetyStatus`. `latched`, `active` and `stale` are lists of rule ids. `lamp_reason` is `lampReasonName()`: `no data`, `level`, `dwell`, `fault`, `stale`, `interlock`, `disabled`, `no 5 V` (low power: the relay coil has no supply) or `input missing` (an enabled relay-interlock rule has no fresh input: the relay is held OFF until it has). |
 | `sgp30_baseline` | `none`, `learning`, `restored` or `valid`. |
 | `enabled` | Sensor keys that are currently enabled (see Sensors). |
@@ -125,7 +125,7 @@ The `id` is at most 40 characters. Each command gets exactly one Result frame wi
 | `get_sensors` | `{}` | `{"sensors":[{"key","label","metrics":[…],"enabled","depends_note"}]}` |
 | `set_sensor_enabled` | `{"sensor","enabled"}` | `{"applied":true,"cfg_rev":n}` |
 | `reset_latch` | `{"rule":n}` | `{"applied":true}` |
-| `set_wifi` | `{"ssid" (1–32 B),"password" (8–63 chars)}` | `{"stored":true}`. Watch `wifi.state` in State for the connection result. |
+| `set_wifi` | `{"ssid" (1–32 bytes),"password" (8–63 printable ASCII chars)}` | `{"stored":true}`. Watch `wifi.state` in State for the connection result. |
 | `forget_wifi` | `{}` | `{"stored":true}` |
 | `get_calibration` | `{}` | `{"calibration":{"ph":{"overridden","rev","valid","slope","offset"},"tds":{…},"light":{…}}}` |
 | `cal_capture` | `{"sensor"}` | `{"sensor","x","age_ms"}`: the sensor's raw input now, scaled (below) |
