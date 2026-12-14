@@ -18,6 +18,7 @@
 #include "services/power_coordinator.h"
 #include "services/safety.h"
 #include "services/snapshot_store.h"
+#include "services/status_led.h"
 #include "services/supervisor.h"
 #include "transports/ble_transport.h"
 #include "transports/wifi_mqtt.h"
@@ -55,6 +56,8 @@ void setup(void) {
   // Never waits for an access point; without credentials it stays idle.
   if (!wifiMqttInit()) logPrintf(LOG_LEVEL_ERROR, "Wi-Fi init failed - Bluetooth only");
   if (!supervisorInit()) logPrintf(LOG_LEVEL_ERROR, "supervisor init failed");
+  // Last: it only watches the progress stamps the tasks above write.
+  if (!statusLedInit()) logPrintf(LOG_LEVEL_ERROR, "status LED init failed");
 }
 
 void loop(void) {
